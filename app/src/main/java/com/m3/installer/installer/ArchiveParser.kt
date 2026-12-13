@@ -6,43 +6,53 @@ import com.m3.installer.model.ArchiveFormat
 import com.m3.installer.model.ArchiveInfo
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.util.zip.ZipFile
 
 object ArchiveParser {
 
-    fun prepare(context: Context, uri: Uri, displayName: String): Result<ArchiveInfo> {
-        return runCatching {
-            val format = ArchiveFormat.fromName(displayName)
-            val workDir = File(context.cacheDir, "installer_${System.currentTimeMillis()}")
-            workDir.mkdirs()
+    fun prepareFromUri(context: Context, uri: Uri, displayName: String): Result<ArchiveInfo> =
+        prepare(context, displayName) { context.contentResolver.openInputStream(uri) }
 
-            val source = File(workDir, "source_$displayName")
-            context.contentResolver.openInputStream(uri).use { input ->
-                requireNotNull(input) { "无法读取所选文件" }
-                source.outputStream().use { output -> input.copyTo(output) }
-            }
+    fun prepareFromFile(context: Context, file: File, displayName: String): Result<ArchiveInfo> =
+        prepare(context, displayName) { FileInputStream(file) }
 
-            if (!format.container) {
-                val (pkg, ver) = readApkMeta(context, source)
-                ArchiveInfo(
-                    displayName = displayName,
-                    format = format,
-                    packageName = pkg,
-                    versionName = ver,
-                    apks = listOf(source)
-                )
-            } else {
-                val extracted = extractApks(source, workDir)
-                require(extracted.isNotEmpty()) { "容器内未找到可安装的 APK" }
-                val (pkg, ver) = readContainerMeta(source)
-                ArchiveInfo(
-                    displayName = displayName,
-                    format = format,
-                    packageName = pkg,
-                    versionName = ver,
-                    apks = extracted
-                )
-            }
+    private fun prepare(
+        context: Context,
+        displayName: String,
+        open: () -> InputStream?
+    ): Result<ArchiveInfo> = runCatching {
+        val format = ArchiveFormat.fromName(displayName)
+        val workDir = File(context.cacheDir, "installer_${System.currentTimeMillis()}")
+        workDir.mkdirs()
+
+        val source = File(workDir, "source_$displayName")
+        val input = open() ?: error("无法读取所选文件")
+        input.use { ins ->
+            source.outputStream().use { out -> ins.copyTo(out) }
+        }
+
+        if (!format.container) {
+            val (pkg, ver) = readApkMeta(context, source)
+            ArchiveInfo(
+                displayName = displayName,
+                format = format,
+                packageName = pkg,
+                versionName = ver,
+                apks = listOf(source)
+            )
+        } else {
+            val extracted = extractApks(source, workDir)
+            require(extracted.isNotEmpty()) { "容器内未找到可安装的 APK" }
+            val (pkg, ver) = readContainerMeta(source)
+            ArchiveInfo(
+                displayName = displayName,
+                format = format,
+                packageName = pkg,
+                versionName = ver,
+                apks = extracted
+            )
         }
     }
 
@@ -53,8 +63,7 @@ object ArchiveParser {
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
                 if (entry.isDirectory) continue
-                val name = entry.name.lowercase()
-                if (!name.endsWith(".apk")) continue
+                if (!entry.name.lowercase().endsWith(".apk")) continue
                 val outFile = File(outDir, File(entry.name).name)
                 zip.getInputStream(entry).use { input ->
                     outFile.outputStream().use { output -> input.copyTo(output) }
@@ -88,8 +97,7 @@ object ArchiveParser {
 
     private fun readApkMeta(context: Context, apk: File): Pair<String?, String?> {
         return try {
-            val pm = context.packageManager
-            val info = pm.getPackageArchiveInfo(apk.absolutePath, 0)
+            val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
             info?.let { it.packageName to it.versionName } ?: (null to null)
         } catch (_: Exception) {
             null to null
