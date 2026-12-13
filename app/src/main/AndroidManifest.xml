@@ -3,9 +3,6 @@
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-    <uses-permission
-        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        android:minSdkVersion="30" />
 
     <application
         android:name=".M3App"
@@ -25,7 +22,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- MT 管理器「打开方式」/ 其他文件管理器 打开安装包 -->
+            <!-- 绑定系统默认打开方式：在文件管理器中点开安装包时可选本应用 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -38,7 +35,7 @@
                 <data android:scheme="file" android:mimeType="application/zip" />
             </intent-filter>
 
-            <!-- MT / 其他应用「分享」安装包 -->
+            <!-- 其他应用「分享」安装包到本应用 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

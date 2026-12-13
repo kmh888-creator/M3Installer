@@ -20,17 +20,14 @@ Material 3 风格的 Android 多功能安装器（Jetpack Compose）。支持普
 - **Shizuku**：通过 Shizuku 授权后安装，需 Shizuku 服务已激活并允许本应用。
 - **Root**：通过 `su` 执行 `pm install-multiple`（多分包）/ `pm install`（单包），可静默安装。
 
-## 选包入口
+## 系统默认打开方式
 
-1. **系统选择器选取**：走 SAF `OpenDocument`，拿 `content://` URI。
-2. **通过 MT 管理器选取**：点按钮会拉起 MT（`bin.mt.plus`），在 MT 里长按文件 → 打开方式 → 右上角「类型」切到外部应用 → 选 **M3 Installer**，文件会直接带回本应用并自动解析。
+应用已在 Manifest 中注册 `ACTION_VIEW` 与 `ACTION_SEND` 过滤器，绑定上述格式的打开入口：
 
-为支持 MT 传递，应用已注册：
+- **`ACTION_VIEW`**：在系统文件管理器中点开 APK / XAPK / APKS / APKM / ZIP，选择「用其他应用打开」→ M3 Installer，文件会自动带回本应用并解析。
+- **`ACTION_SEND`**：其他应用分享安装包到本应用时同样自动接收。
 
-- `ACTION_VIEW`（`content` / `file` scheme，MIME：`vnd.android.package-archive`、`octet-stream`、`zip`）
-- `ACTION_SEND`（同上 MIME）
-
-接收侧会依次尝试 `intent.data`、`ClipData`、`EXTRA_STREAM`，以及 `path` / `file_path` / `filePath` / `single_path` / `selected_path` / `mt_path` 这些路径 extra。若 MT 以**文件路径**方式传递，需要在应用内授予「所有文件访问权限」（`MANAGE_EXTERNAL_STORAGE`），否则只能走 `content://`。
+过滤器覆盖 `content`、`file` 两种 scheme，以及 `application/vnd.android.package-archive`、`application/octet-stream`、`application/zip` 三种 MIME；接收侧依次尝试 `intent.data`、`ClipData`、`EXTRA_STREAM`，并按扩展名过滤出受支持的格式。
 
 ## 图标
 
@@ -54,7 +51,8 @@ Material 3 风格的 Android 多功能安装器（Jetpack Compose）。支持普
 
 ## 版本
 
-- `1.1.0`：新增 MT 管理器选包入口（`ACTION_VIEW` / `ACTION_SEND` 接收）、文件访问权限卡片
+- `1.2.0`：移除第三方文件管理器联动，改为绑定系统「用其他应用打开」/ 分享入口；去掉「所有文件访问权限」
+- `1.1.0`：MT 管理器选包入口（已在 1.2.0 移除）
 - `1.0.0`：首版，APK / XAPK / APKS / APKM / ZIP + 系统 / Shizuku / Root 安装
 
 ## 说明

@@ -5,12 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.io.File
 
-/** 从外部（MT 管理器 / 其他文件管理器）传进来的待安装文件 */
+/** 从系统「用其他应用打开」/ 分享进来的待安装文件 */
 data class IncomingFile(
-    val uri: Uri?,
-    val path: String?,
+    val uri: Uri,
     val displayName: String
 )
 
@@ -49,31 +47,17 @@ object IncomingIntent {
         @Suppress("DEPRECATION")
         intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
 
-        val result = mutableListOf<IncomingFile>()
-
-        uris.distinct().forEach { uri ->
+        return uris.distinct().mapNotNull { uri ->
             val scheme = uri.scheme?.lowercase()
-            if (scheme != "content" && scheme != "file") return@forEach
+            if (scheme != "content" && scheme != "file") return@mapNotNull null
             val name = if (scheme == "file") {
                 uri.lastPathSegment?.substringAfterLast('/') ?: "package"
             } else {
                 queryName(context, uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "package"
             }
-            result.add(IncomingFile(uri = uri, path = null, displayName = name))
-        }
-
-        // 部分文件管理器（含 MT 的某些入口）直接给绕对路径
-        val pathKeys = listOf("path", "file_path", "filePath", "single_path", "selected_path", "mt_path")
-        pathKeys.forEach { key ->
-            val p = intent.getStringExtra(key) ?: return@forEach
-            if (p.isBlank()) return@forEach
-            val file = File(p)
-            result.add(IncomingFile(uri = null, path = file.absolutePath, displayName = file.name))
-        }
-
-        return result
-            .filter { f -> SUPPORTED.any { f.displayName.lowercase().endsWith(it) } }
-            .distinctBy { f -> f.uri?.toString() ?: f.path }
+            if (!SUPPORTED.any { name.lowercase().endsWith(it) }) return@mapNotNull null
+            IncomingFile(uri = uri, displayName = name)
+        }.distinctBy { it.uri.toString() }
     }
 
     private fun queryName(context: Context, uri: Uri): String? = runCatching {

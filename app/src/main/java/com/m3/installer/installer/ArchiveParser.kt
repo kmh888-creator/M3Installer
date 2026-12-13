@@ -6,7 +6,6 @@ import com.m3.installer.model.ArchiveFormat
 import com.m3.installer.model.ArchiveInfo
 import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
 import java.io.InputStream
 import java.util.zip.ZipFile
 
@@ -14,9 +13,6 @@ object ArchiveParser {
 
     fun prepareFromUri(context: Context, uri: Uri, displayName: String): Result<ArchiveInfo> =
         prepare(context, displayName) { context.contentResolver.openInputStream(uri) }
-
-    fun prepareFromFile(context: Context, file: File, displayName: String): Result<ArchiveInfo> =
-        prepare(context, displayName) { FileInputStream(file) }
 
     private fun prepare(
         context: Context,
