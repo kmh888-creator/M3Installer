@@ -20,6 +20,14 @@ Material 3 风格的 Android 多功能安装器（Jetpack Compose）。支持普
 - **Shizuku**：通过 Shizuku 授权后安装，需 Shizuku 服务已激活并允许本应用。
 - **Root**：通过 `su` 执行 `pm install-multiple`（多分包）/ `pm install`（单包），可静默安装。
 
+## 图标
+
+自适应图标（Adaptive Icon）：纯白背景 + 居中黑色向下箭头，适配各启动器的圆形、方形、水滴形遮罩。
+
+- 前景层：`res/mipmap-*/ic_launcher_foreground.png`（透明底箭头）
+- 背景层：`res/values/colors.xml` 中 `ic_launcher_background = #FFFFFF`
+- 兼容层：`res/mipmap-anydpi-v26/ic_launcher.xml`
+
 ## 构建环境
 
 - Android SDK 34，Build Tools 34.0.0
