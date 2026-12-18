@@ -15,12 +15,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -55,6 +61,42 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InstallerScreen() {
+    var tab by remember { mutableStateOf(0) }
+
+    Scaffold(
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text("M3 Installer") },
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors()
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    icon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                    label = { Text("常规安装") }
+                )
+                NavigationBarItem(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    icon = { Icon(Icons.Filled.History, contentDescription = null) },
+                    label = { Text("降级安装") }
+                )
+            }
+        }
+    ) { inner ->
+        when (tab) {
+            0 -> RegularInstallPane(Modifier.padding(inner))
+            else -> DowngradeScreen(Modifier.padding(inner))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RegularInstallPane(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -182,160 +224,146 @@ fun InstallerScreen() {
 
     val ready = prereq is Prereq.Ok
 
-    Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text("M3 Installer") },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors()
-            )
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("安装方式", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InstallMethod.entries.forEach { m ->
+                        FilterChip(
+                            selected = method == m,
+                            onClick = { method = m },
+                            label = { Text(m.label) }
+                        )
+                    }
+                }
+                Text(
+                    text = methodHint(method),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-    ) { inner ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(inner)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+
+        if (!ready) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("安装方式", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        InstallMethod.entries.forEach { m ->
-                            FilterChip(
-                                selected = method == m,
-                                onClick = { method = m },
-                                label = { Text(m.label) }
-                            )
-                        }
-                    }
+                    Text("权限未就绪", style = MaterialTheme.typography.titleMedium)
+                    val missing = prereq as? Prereq.Missing
                     Text(
-                        text = methodHint(method),
+                        text = missing?.reason ?: "当前安装方式缺少必要权限。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { missing?.let { runAction(it.action) } },
+                        enabled = !prereqChecking,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            when (missing?.action) {
+                                PrereqAction.UnknownSources -> "去开启"
+                                PrereqAction.RootProbe -> "获取 Root 权限"
+                                PrereqAction.OpenShizukuManager -> "打开 Shizuku"
+                                PrereqAction.RequestShizukuPermission -> "请求授权"
+                                null -> "开启"
+                            }
+                        )
+                    }
+                    TextButton(
+                        onClick = { scope.launch { evaluatePrereq() } },
+                        enabled = !prereqChecking
+                    ) {
+                        Text(if (prereqChecking) "检测中…" else "重新检测")
+                    }
+                }
+            }
+        } else {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("安装包", style = MaterialTheme.typography.titleMedium)
+                    val info = archive
+                    if (info == null) {
+                        Text(
+                            "未选择文件",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        FileSummary(info)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            picker.launch(
+                                arrayOf(
+                                    "application/vnd.android.package-archive",
+                                    "application/octet-stream",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        enabled = !working,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (working) "解析中…" else "选择文件")
+                    }
+
+                    Text(
+                        text = "也可以在系统文件管理器中点击 APK / XAPK / APKS / APKM / ZIP，选择「用其他应用打开」→ M3 Installer，文件会自动带回本页解析。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            if (!ready) {
-                // 前置条件未就绪：收起安装包与日志模块，只保留开启引导
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            "权限未就绪",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        val missing = prereq as? Prereq.Missing
-                        Text(
-                            text = missing?.reason ?: "当前安装方式缺少必要权限。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = { missing?.let { runAction(it.action) } },
-                            enabled = !prereqChecking,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                when (missing?.action) {
-                                    PrereqAction.UnknownSources -> "去开启"
-                                    PrereqAction.RootProbe -> "获取 Root 权限"
-                                    PrereqAction.OpenShizukuManager -> "打开 Shizuku"
-                                    PrereqAction.RequestShizukuPermission -> "请求授权"
-                                    null -> "开启"
-                                }
-                            )
-                        }
-                        TextButton(
-                            onClick = { scope.launch { evaluatePrereq() } },
-                            enabled = !prereqChecking
-                        ) {
-                            Text(if (prereqChecking) "检测中…" else "重新检测")
-                        }
+            Button(
+                onClick = {
+                    val current = archive ?: run {
+                        log = "请先选择安装包"
+                        return@Button
                     }
-                }
-            } else {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("安装包", style = MaterialTheme.typography.titleMedium)
-                        val info = archive
-                        if (info == null) {
-                            Text(
-                                "未选择文件",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            FileSummary(info)
+                    working = true
+                    log = "正在通过 ${method.label} 安装…"
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            InstallController.install(context, method, current)
                         }
-
-                        OutlinedButton(
-                            onClick = {
-                                picker.launch(
-                                    arrayOf(
-                                        "application/vnd.android.package-archive",
-                                        "application/octet-stream",
-                                        "*/*"
-                                    )
-                                )
-                            },
-                            enabled = !working,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (working) "解析中…" else "选择文件")
-                        }
-
-                        Text(
-                            text = "也可以在系统文件管理器中点击 APK / XAPK / APKS / APKM / ZIP，选择「用其他应用打开」→ M3 Installer，文件会自动带回本页解析。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        working = false
+                        result.onSuccess { log = it }
+                            .onFailure { log = "安装失败：${it.message ?: "未知错误"}" }
                     }
-                }
+                },
+                enabled = !working && archive != null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (working) "处理中…" else "开始安装")
+            }
 
-                Button(
-                    onClick = {
-                        val current = archive ?: run {
-                            log = "请先选择安装包"
-                            return@Button
-                        }
-                        working = true
-                        log = "正在通过 ${method.label} 安装…"
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                InstallController.install(context, method, current)
-                            }
-                            working = false
-                            result.onSuccess { log = it }
-                                .onFailure { log = "安装失败：${it.message ?: "未知错误"}" }
-                        }
-                    },
-                    enabled = !working && archive != null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (working) "处理中…" else "开始安装")
-                }
-
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("日志", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = log,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("日志", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = log,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = FontFamily.Monospace
+                    )
                 }
             }
         }
