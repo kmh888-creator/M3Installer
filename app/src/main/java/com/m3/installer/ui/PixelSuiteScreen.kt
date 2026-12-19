@@ -1,15 +1,12 @@
 package com.m3.installer.ui
 
-import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,10 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.m3.installer.download.DownloadPathStore
+import com.m3.installer.download.DownloadSettings
+import com.m3.installer.download.MirrorResolver
+import com.m3.installer.download.MultiThreadDownloader
+import com.m3.installer.download.SourceMode
 import com.m3.installer.installer.ArchiveParser
 import com.m3.installer.installer.InstallController
 import com.m3.installer.installer.InstallMethod
-import com.m3.installer.installer.PixelDownloader
 import com.m3.installer.installer.Prereq
 import com.m3.installer.installer.PrereqAction
 import com.m3.installer.installer.PrerequisiteChecker
@@ -47,8 +49,9 @@ import com.m3.installer.model.PixelCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
-private enum class AppStatus { Idle, Downloading, Downloaded, Installed, Failed }
+private enum class AppStatus { Idle, Resolving, Downloading, Downloaded, Installed, Failed }
 
 private class AppState(
     var status: AppStatus = AppStatus.Idle,
@@ -60,11 +63,12 @@ private class AppState(
 fun PixelSuiteScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs by DownloadSettings.state.collectAsState()
 
     var method by remember { mutableStateOf(InstallMethod.System) }
     var selectedApi by remember { mutableStateOf<Int?>(null) }
     var log by remember {
-        mutableStateOf("Pixel 套件：列出 Android 10~18 机型自带应用。固件核心应用不可独立下载；可分发项填入直链后下载安装。")
+        mutableStateOf("Pixel 套件：镜像源按包名自动下载，或在右上角齿轮切换自定义链接、线程与下载路径。")
     }
     var working by remember { mutableStateOf(false) }
 
@@ -129,25 +133,97 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(method, refreshTick) { evaluatePrereq() }
 
     fun stateOf(app: PixelApp): AppState =
-        states.getOrPut(app.packageName) { AppState(url = app.sourceUrl ?: "") }
+        states.getOrPut(app.packageName) { AppState() }
 
-    fun startDownload(app: PixelApp, state: AppState) {
+    fun startMirrorDownload(app: PixelApp, state: AppState) {
+        working = true
+        state.status = AppStatus.Resolving
+        log = "正在从镜像源解析 ${app.name}（${app.packageName}）…"
+        scope.launch {
+            val resolved = MirrorResolver.resolve(prefs.mirrorId, app.packageName)
+            resolved.onSuccess { target ->
+                log = "解析成功${target.versionName?.let { "（$it）" } ?: ""}，" +
+                    "使用 ${prefs.threads} 线程下载…"
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val tmpDir = File(context.cacheDir, "pixel_dl").apply { mkdirs() }
+                        val tmp = File(
+                            tmpDir,
+                            "${app.packageName}_${System.currentTimeMillis()}.apk"
+                        )
+                        MultiThreadDownloader.download(target.url, tmp, prefs.threads)
+                        val parsed = ArchiveParser.prepareFromFile(context, tmp).getOrThrow()
+                        parsed.packageName?.let { actual ->
+                            if (actual != app.packageName) {
+                                tmp.delete()
+                                error("下载到的包名是 $actual，与目标 ${app.packageName} 不一致，已阻止安装")
+                            }
+                        }
+                        val saved = runCatching {
+                            DownloadPathStore.publish(
+                                context, tmp, target.fileName, prefs.treeUri
+                            )
+                        }.getOrElse { "保存失败：${it.message}" }
+                        tmp.delete()
+                        parsed to saved
+                    }
+                }
+                working = false
+                result.onSuccess { (archive, saved) ->
+                    state.archive = archive
+                    state.status = AppStatus.Downloaded
+                    log = "已下载：${app.name}（${archive.format.label}，" +
+                        "${archive.apks.size} 个包）\n保存位置：$saved"
+                }.onFailure {
+                    state.status = AppStatus.Failed
+                    log = "下载失败：${it.message ?: "未知错误"}"
+                }
+            }.onFailure {
+                working = false
+                state.status = AppStatus.Failed
+                log = "镜像解析失败：${it.message ?: "未知错误"}"
+            }
+        }
+    }
+
+    fun startCustomDownload(app: PixelApp, state: AppState) {
+        val url = state.url.trim()
+        if (url.isBlank()) {
+            log = "请先填写下载直链"
+            return
+        }
         working = true
         state.status = AppStatus.Downloading
         scope.launch {
+            val fileName = downloadFileName(app, url)
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val file = PixelDownloader.download(
-                        context, state.url, downloadFileName(app, state.url)
+                    val tmpDir = File(context.cacheDir, "pixel_dl").apply { mkdirs() }
+                    val tmp = File(
+                        tmpDir,
+                        "${app.packageName}_${System.currentTimeMillis()}_$fileName"
                     )
-                    ArchiveParser.prepareFromFile(context, file).getOrThrow()
+                    MultiThreadDownloader.download(url, tmp, prefs.threads)
+                    val parsed = ArchiveParser.prepareFromFile(context, tmp).getOrThrow()
+                    parsed.packageName?.let { actual ->
+                        if (actual != app.packageName) {
+                            tmp.delete()
+                            error("下载到的包名是 $actual，与目标 ${app.packageName} 不一致，已阻止安装")
+                        }
+                    }
+                    val saved = runCatching {
+                        DownloadPathStore.publish(context, tmp, fileName, prefs.treeUri)
+                    }.getOrElse { "保存失败：${it.message}" }
+                    tmp.delete()
+                    parsed to saved
                 }
             }
             working = false
-            result.onSuccess {
-                state.archive = it
+            result.onSuccess { (archive, saved) ->
+                state.archive = archive
                 state.status = AppStatus.Downloaded
-                log = "已下载：${app.name}（${it.format.label}，${it.apks.size} 个包）"
+                log = "已下载：${app.name}（${archive.format.label}，" +
+                    "${archive.apks.size} 个包）\n保存位置：$saved"
             }.onFailure {
                 state.status = AppStatus.Failed
                 log = "下载失败：${it.message ?: "未知错误"}"
@@ -193,11 +269,17 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
             ) {
                 Text("关于 Pixel 套件", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "清单覆盖 Android 10~18 机型预装应用。设置、相机等固件核心应用使用平台签名，"
-                        + "无法作为独立安装包下载或替换；非 Pixel 设备上多数 Google 应用可能因框架或签名限制无法运行。"
-                        + "可分发项填入直链后即可下载安装。",
+                    text = "清单覆盖 Android 10~18 机型预装应用。设置、相机等固件核心应用使用平台签名，" +
+                        "公开镜像源通常不收录或已下架，无法作为独立安装包替换；镜像下载会校验包名，" +
+                        "避免装成推荐位的其他应用。右上角齿轮可切换来源、线程与下载路径。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "当前：${if (prefs.mode == SourceMode.MIRROR) "镜像源（豌豆荚）" else "自定义链接"}" +
+                        " · ${prefs.threads} 线程",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -279,7 +361,9 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                 state = state,
                 ready = ready,
                 working = working,
-                onDownload = { startDownload(app, state) },
+                mirrorMode = prefs.mode == SourceMode.MIRROR,
+                onMirrorDownload = { startMirrorDownload(app, state) },
+                onCustomDownload = { startCustomDownload(app, state) },
                 onInstall = { startInstall(app, state) }
             )
         }
@@ -294,7 +378,9 @@ private fun AppRow(
     state: AppState,
     ready: Boolean,
     working: Boolean,
-    onDownload: () -> Unit,
+    mirrorMode: Boolean,
+    onMirrorDownload: () -> Unit,
+    onCustomDownload: () -> Unit,
     onInstall: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -331,21 +417,29 @@ private fun AppRow(
 
             if (app.systemApp) {
                 Text(
-                    "固件内置 · 平台签名，不可独立下载或替换",
+                    "固件内置 · 平台签名，公开镜像源通常不提供，不可直接替换",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                OutlinedTextField(
-                    value = state.url,
-                    onValueChange = { state.url = it },
-                    label = { Text("下载直链（APK / XAPK / APKS / APKM）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (!mirrorMode) {
+                    OutlinedTextField(
+                        value = state.url,
+                        onValueChange = { state.url = it },
+                        label = { Text("下载直链（APK / XAPK / APKS / APKM）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (state.status) {
+                        AppStatus.Resolving -> Button(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("解析中…") }
+
                         AppStatus.Downloading -> Button(
                             onClick = {},
                             enabled = false,
@@ -353,12 +447,16 @@ private fun AppRow(
                         ) { Text("下载中…") }
 
                         AppStatus.Downloaded, AppStatus.Installed -> {
-                            OutlinedButton(onClick = onDownload, enabled = !working) {
+                            OutlinedButton(
+                                onClick = if (mirrorMode) onMirrorDownload else onCustomDownload,
+                                enabled = !working
+                            ) {
                                 Text("重新下载")
                             }
                             Button(
                                 onClick = onInstall,
-                                enabled = ready && !working && state.status != AppStatus.Installed,
+                                enabled = ready && !working &&
+                                    state.status != AppStatus.Installed,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(if (state.status == AppStatus.Installed) "已安装" else "安装")
@@ -366,11 +464,18 @@ private fun AppRow(
                         }
 
                         else -> Button(
-                            onClick = onDownload,
-                            enabled = ready && !working && state.url.isNotBlank(),
+                            onClick = if (mirrorMode) onMirrorDownload else onCustomDownload,
+                            enabled = ready && !working &&
+                                (mirrorMode || state.url.isNotBlank()),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (state.status == AppStatus.Failed) "重试下载" else "下载")
+                            Text(
+                                when {
+                                    state.status == AppStatus.Failed -> "重试"
+                                    mirrorMode -> "镜像下载"
+                                    else -> "下载"
+                                }
+                            )
                         }
                     }
                 }
@@ -389,7 +494,8 @@ private fun AppRow(
 
 private fun statusLabel(status: AppStatus): String = when (status) {
     AppStatus.Idle -> "待下载"
-    AppStatus.Downloading -> "下载中"
+    AppStatus.Resolving -> "解析下载地址"
+    AppStatus.Downloading -> "多线程下载中"
     AppStatus.Downloaded -> "已下载"
     AppStatus.Installed -> "已安装"
     AppStatus.Failed -> "失败"
