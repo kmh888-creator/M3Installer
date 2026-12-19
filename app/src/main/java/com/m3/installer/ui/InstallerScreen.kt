@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Button
@@ -81,12 +82,19 @@ fun InstallerScreen() {
                     icon = { Icon(Icons.Filled.History, contentDescription = null) },
                     label = { Text("降级安装") }
                 )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = { Icon(Icons.Filled.Apps, contentDescription = null) },
+                    label = { Text("Pixel 套件") }
+                )
             }
         }
     ) { inner ->
         when (tab) {
             0 -> RegularInstallPane(Modifier.padding(inner))
-            else -> DowngradeScreen(Modifier.padding(inner))
+            1 -> DowngradeScreen(Modifier.padding(inner))
+            else -> PixelSuiteScreen(Modifier.padding(inner))
         }
     }
 }
