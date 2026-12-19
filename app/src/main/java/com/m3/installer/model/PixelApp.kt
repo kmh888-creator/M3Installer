@@ -26,6 +26,7 @@ object AndroidVersion {
  * Pixel 机型自带应用条目。
  *
  * @param systemApp 固件平台签名、随系统分区预装的核心应用，不可作为独立 APK 下载/替换
+ * @param webSearchOnly 无商店收录，点击后改为选择搜索引擎上网查找安装包
  * @param sourceUrl 可选的直链；为空表示暂无公开独立安装包
  */
 data class PixelApp(
@@ -35,6 +36,7 @@ data class PixelApp(
     val minApi: Int,
     val maxApi: Int,
     val systemApp: Boolean,
+    val webSearchOnly: Boolean = false,
     val sourceUrl: String? = null,
     val note: String = ""
 )
@@ -44,7 +46,8 @@ object PixelCatalog {
     val apps: List<PixelApp> = listOf(
         PixelApp(
             "设置", "com.android.settings", "系统核心", 29, 38, true,
-            note = "固件平台签名，不可作为独立安装包下载或替换"
+            webSearchOnly = true,
+            note = "系统组件无官方独立安装包，可上网搜索适配本机型/版本的安装包，下载后自行核对包名与签名。"
         ),
         PixelApp(
             "电话", "com.google.android.dialer", "系统核心", 29, 38, true,

@@ -39,6 +39,7 @@ import com.m3.installer.download.DownloadSettings
 import com.m3.installer.download.DownloadPrefs
 import com.m3.installer.download.MirrorResolver
 import com.m3.installer.download.MultiThreadDownloader
+import com.m3.installer.download.SearchEngines
 import com.m3.installer.download.SourceMode
 import com.m3.installer.download.StoreLinks
 import com.m3.installer.installer.ArchiveParser
@@ -75,6 +76,7 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
     var method by remember { mutableStateOf(InstallMethod.System) }
     var selectedApi by remember { mutableStateOf<Int?>(null) }
     var linkTarget by remember { mutableStateOf<PixelApp?>(null) }
+    var searchTarget by remember { mutableStateOf<PixelApp?>(null) }
     var copiedHint by remember { mutableStateOf("") }
     var log by remember {
         mutableStateOf("Pixel 套件：应用宝/豌豆荚按包名自动下载；源未收录时可点「单独下载链接」去商店页获取。")
@@ -282,7 +284,8 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                 Text(
                     text = "清单覆盖 Android 10~18 机型预装应用。下载优先走国内可直连的应用宝、豌豆荚，" +
                         "并严格校验包名，避免装成推荐位的其他应用；设置、相机等平台签名应用通常不在公开商店，" +
-                        "可通过「单独下载链接」前往 Play 商店或国内商店页面查找。右上角齿轮可切换来源、线程与下载路径。",
+                        "可通过「单独下载链接」前往 Play 商店或国内商店页面查找，设置类无商店包的组件可直接联网搜索。" +
+                        "右上角齿轮可切换来源、线程与下载路径。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -381,7 +384,8 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                 onExternalLinks = {
                     copiedHint = ""
                     linkTarget = app
-                }
+                },
+                onWebSearch = { searchTarget = app }
             )
         }
 
@@ -403,6 +407,31 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
             }
         )
     }
+
+    searchTarget?.let { app ->
+        SearchEngineDialog(
+            app = app,
+            onDismiss = { searchTarget = null },
+            onPick = { engineId ->
+                val query = SearchEngines.queryFor(app)
+                val url = SearchEngines.searchUrl(engineId, query)
+                val ok = runCatching {
+                    val intent = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(url)
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                }.isSuccess
+                log = if (ok) {
+                    "已打开${SearchEngines.entries.firstOrNull { it.id == engineId }?.label ?: engineId}" +
+                        "搜索：$query\n请在浏览器结果页自行进入下载页面。"
+                } else {
+                    "无法打开浏览器搜索：$url"
+                }
+                searchTarget = null
+            }
+        )
+    }
 }
 
 private fun mirrorLabel(id: String): String = when (id) {
@@ -421,7 +450,8 @@ private fun AppRow(
     onMirrorDownload: () -> Unit,
     onCustomDownload: () -> Unit,
     onInstall: () -> Unit,
-    onExternalLinks: () -> Unit
+    onExternalLinks: () -> Unit,
+    onWebSearch: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -455,7 +485,20 @@ private fun AppRow(
                 )
             }
 
-            if (app.systemApp) {
+            if (app.webSearchOnly) {
+                Text(
+                    "系统组件没有官方商店独立包，点击下方按钮选择搜索引擎，" +
+                        "在搜索结果中自行进入下载页；安装前请核对包名与来源。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = onWebSearch,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("上网搜索安装包")
+                }
+            } else if (app.systemApp) {
                 Text(
                     "固件内置 · 平台签名，公开镜像源通常不提供，也不能直接覆盖安装；" +
                         "若有适配本机型的独立安装包，可通过商店链接手动获取。",
@@ -594,6 +637,39 @@ private fun ExternalLinksDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    )
+}
+
+@Composable
+private fun SearchEngineDialog(
+    app: PixelApp,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit
+) {
+    val query = SearchEngines.queryFor(app)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择搜索引擎") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "将搜索：$query",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SearchEngines.entries.forEach { engine ->
+                    OutlinedButton(
+                        onClick = { onPick(engine.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(engine.label)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
 }
