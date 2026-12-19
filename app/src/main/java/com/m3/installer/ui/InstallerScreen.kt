@@ -17,12 +17,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -60,12 +62,20 @@ import kotlinx.coroutines.withContext
 @Composable
 fun InstallerScreen() {
     var tab by remember { mutableStateOf(0) }
+    var showDownloadSettings by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("M3 Installer") },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors()
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(),
+                actions = {
+                    if (tab == 2) {
+                        IconButton(onClick = { showDownloadSettings = true }) {
+                            Icon(Icons.Filled.Settings, contentDescription = "下载设置")
+                        }
+                    }
+                }
             )
         },
         bottomBar = {
@@ -96,6 +106,10 @@ fun InstallerScreen() {
             1 -> DowngradeScreen(Modifier.padding(inner))
             else -> PixelSuiteScreen(Modifier.padding(inner))
         }
+    }
+
+    if (showDownloadSettings) {
+        DownloadSettingsDialog(onDismiss = { showDownloadSettings = false })
     }
 }
 
