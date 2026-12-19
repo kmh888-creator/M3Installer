@@ -67,6 +67,7 @@ fun DownloadSettingsDialog(onDismiss: () -> Unit) {
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // 来源模式
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("下载来源", style = MaterialTheme.typography.titleSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -89,13 +90,30 @@ fun DownloadSettingsDialog(onDismiss: () -> Unit) {
                     )
                 }
 
+                // 镜像源选择
                 if (prefs.mode == SourceMode.MIRROR) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("镜像源", style = MaterialTheme.typography.titleSmall)
                         MirrorRow(
+                            selected = prefs.mirrorId == DownloadPrefs.MIRROR_AUTO,
+                            title = "智能选择（推荐）",
+                            desc = "应用宝优先解析，未收录或不可下载时自动转豌豆荚。",
+                            onClick = {
+                                DownloadSettings.setMirror(DownloadPrefs.MIRROR_AUTO)
+                            }
+                        )
+                        MirrorRow(
+                            selected = prefs.mirrorId == DownloadPrefs.MIRROR_TENCENT,
+                            title = "应用宝（国内直连）",
+                            desc = "腾讯官方 CDN，无需登录；按包名校验，避免下错应用。",
+                            onClick = {
+                                DownloadSettings.setMirror(DownloadPrefs.MIRROR_TENCENT)
+                            }
+                        )
+                        MirrorRow(
                             selected = prefs.mirrorId == DownloadPrefs.MIRROR_WANDOUJIA,
                             title = "豌豆荚（国内直连）",
-                            desc = "跳转阿里 CDN，支持多线程与分片；仅收录其市场内的安装包。",
+                            desc = "跳转阿里 CDN，支持多线程与断点分片；仅收录其市场内的安装包。",
                             onClick = {
                                 DownloadSettings.setMirror(DownloadPrefs.MIRROR_WANDOUJIA)
                             }
@@ -103,6 +121,7 @@ fun DownloadSettingsDialog(onDismiss: () -> Unit) {
                     }
                 }
 
+                // 线程数
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         "下载线程：${prefs.threads}",
@@ -123,6 +142,7 @@ fun DownloadSettingsDialog(onDismiss: () -> Unit) {
                     )
                 }
 
+                // 下载路径
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("下载路径", style = MaterialTheme.typography.titleSmall)
                     Text(

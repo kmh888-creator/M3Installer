@@ -14,12 +14,15 @@ enum class SourceMode(val label: String) {
 
 data class DownloadPrefs(
     val mode: SourceMode = SourceMode.MIRROR,
-    val mirrorId: String = MIRROR_WANDOUJIA,
+    val mirrorId: String = MIRROR_AUTO,
     val threads: Int = DEFAULT_THREADS,
     /** SAF 目录树 URI；为空时使用应用私有下载目录 */
     val treeUri: String? = null
 ) {
     companion object {
+        /** 智能选择：应用宝优先，未收录时自动转豌豆荚 */
+        const val MIRROR_AUTO = "auto"
+        const val MIRROR_TENCENT = "tencent"
         const val MIRROR_WANDOUJIA = "wandoujia"
         const val MIN_THREADS = 8
         const val MAX_THREADS = 64
@@ -48,8 +51,8 @@ object DownloadSettings {
             mode = runCatching {
                 SourceMode.valueOf(prefs.getString(KEY_MODE, SourceMode.MIRROR.name)!!)
             }.getOrDefault(SourceMode.MIRROR),
-            mirrorId = prefs.getString(KEY_MIRROR, DownloadPrefs.MIRROR_WANDOUJIA)
-                ?: DownloadPrefs.MIRROR_WANDOUJIA,
+            mirrorId = prefs.getString(KEY_MIRROR, DownloadPrefs.MIRROR_AUTO)
+                ?: DownloadPrefs.MIRROR_AUTO,
             threads = prefs.getInt(KEY_THREADS, DownloadPrefs.DEFAULT_THREADS)
                 .coerceIn(DownloadPrefs.MIN_THREADS, DownloadPrefs.MAX_THREADS),
             treeUri = prefs.getString(KEY_TREE, null)

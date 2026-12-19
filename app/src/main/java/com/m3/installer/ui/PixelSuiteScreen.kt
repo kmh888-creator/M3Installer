@@ -1,5 +1,6 @@
 package com.m3.installer.ui
 
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -28,13 +30,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.m3.installer.download.DownloadPathStore
 import com.m3.installer.download.DownloadSettings
+import com.m3.installer.download.DownloadPrefs
 import com.m3.installer.download.MirrorResolver
 import com.m3.installer.download.MultiThreadDownloader
 import com.m3.installer.download.SourceMode
+import com.m3.installer.download.StoreLinks
 import com.m3.installer.installer.ArchiveParser
 import com.m3.installer.installer.InstallController
 import com.m3.installer.installer.InstallMethod
@@ -62,13 +68,16 @@ private class AppState(
 @Composable
 fun PixelSuiteScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val prefs by DownloadSettings.state.collectAsState()
 
     var method by remember { mutableStateOf(InstallMethod.System) }
     var selectedApi by remember { mutableStateOf<Int?>(null) }
+    var linkTarget by remember { mutableStateOf<PixelApp?>(null) }
+    var copiedHint by remember { mutableStateOf("") }
     var log by remember {
-        mutableStateOf("Pixel 套件：镜像源按包名自动下载，或在右上角齿轮切换自定义链接、线程与下载路径。")
+        mutableStateOf("Pixel 套件：应用宝/豌豆荚按包名自动下载；源未收录时可点「单独下载链接」去商店页获取。")
     }
     var working by remember { mutableStateOf(false) }
 
@@ -142,7 +151,8 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
         scope.launch {
             val resolved = MirrorResolver.resolve(prefs.mirrorId, app.packageName)
             resolved.onSuccess { target ->
-                log = "解析成功${target.versionName?.let { "（$it）" } ?: ""}，" +
+                log = "${target.sourceName.ifBlank { "镜像源" }}解析成功" +
+                    "${target.versionName?.let { "（$it）" } ?: ""}，" +
                     "使用 ${prefs.threads} 线程下载…"
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
@@ -181,7 +191,8 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
             }.onFailure {
                 working = false
                 state.status = AppStatus.Failed
-                log = "镜像解析失败：${it.message ?: "未知错误"}"
+                log = "镜像解析失败：${it.message ?: "未知错误"}\n" +
+                    "可点击「单独下载链接」前往商店页面手动获取。"
             }
         }
     }
@@ -269,15 +280,17 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
             ) {
                 Text("关于 Pixel 套件", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "清单覆盖 Android 10~18 机型预装应用。设置、相机等固件核心应用使用平台签名，" +
-                        "公开镜像源通常不收录或已下架，无法作为独立安装包替换；镜像下载会校验包名，" +
-                        "避免装成推荐位的其他应用。右上角齿轮可切换来源、线程与下载路径。",
+                    text = "清单覆盖 Android 10~18 机型预装应用。下载优先走国内可直连的应用宝、豌豆荚，" +
+                        "并严格校验包名，避免装成推荐位的其他应用；设置、相机等平台签名应用通常不在公开商店，" +
+                        "可通过「单独下载链接」前往 Play 商店或国内商店页面查找。右上角齿轮可切换来源、线程与下载路径。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "当前：${if (prefs.mode == SourceMode.MIRROR) "镜像源（豌豆荚）" else "自定义链接"}" +
-                        " · ${prefs.threads} 线程",
+                    text = "当前：${
+                        if (prefs.mode == SourceMode.MIRROR) mirrorLabel(prefs.mirrorId)
+                        else "自定义链接"
+                    } · ${prefs.threads} 线程",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -364,12 +377,38 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                 mirrorMode = prefs.mode == SourceMode.MIRROR,
                 onMirrorDownload = { startMirrorDownload(app, state) },
                 onCustomDownload = { startCustomDownload(app, state) },
-                onInstall = { startInstall(app, state) }
+                onInstall = { startInstall(app, state) },
+                onExternalLinks = {
+                    copiedHint = ""
+                    linkTarget = app
+                }
             )
         }
 
         LogCard(log = log)
     }
+
+    linkTarget?.let { app ->
+        ExternalLinksDialog(
+            app = app,
+            copiedHint = copiedHint,
+            onDismiss = { linkTarget = null },
+            onOpen = { link ->
+                val ok = StoreLinks.open(context, link)
+                if (!ok) log = "无法打开链接：${link.url}"
+            },
+            onCopy = { text ->
+                clipboard.setText(AnnotatedString(text))
+                copiedHint = "已复制：$text"
+            }
+        )
+    }
+}
+
+private fun mirrorLabel(id: String): String = when (id) {
+    DownloadPrefs.MIRROR_TENCENT -> "应用宝"
+    DownloadPrefs.MIRROR_WANDOUJIA -> "豌豆荚"
+    else -> "智能选择（应用宝→豌豆荚）"
 }
 
 @Composable
@@ -381,7 +420,8 @@ private fun AppRow(
     mirrorMode: Boolean,
     onMirrorDownload: () -> Unit,
     onCustomDownload: () -> Unit,
-    onInstall: () -> Unit
+    onInstall: () -> Unit,
+    onExternalLinks: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -417,10 +457,17 @@ private fun AppRow(
 
             if (app.systemApp) {
                 Text(
-                    "固件内置 · 平台签名，公开镜像源通常不提供，不可直接替换",
+                    "固件内置 · 平台签名，公开镜像源通常不提供，也不能直接覆盖安装；" +
+                        "若有适配本机型的独立安装包，可通过商店链接手动获取。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                OutlinedButton(
+                    onClick = onExternalLinks,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("获取单独下载链接")
+                }
             } else {
                 if (!mirrorMode) {
                     OutlinedTextField(
@@ -479,6 +526,10 @@ private fun AppRow(
                         }
                     }
                 }
+
+                TextButton(onClick = onExternalLinks) {
+                    Text("镜像源没有？获取单独下载链接")
+                }
             }
 
             if (state.status != AppStatus.Idle) {
@@ -490,6 +541,61 @@ private fun AppRow(
             }
         }
     }
+}
+
+@Composable
+private fun ExternalLinksDialog(
+    app: PixelApp,
+    copiedHint: String,
+    onDismiss: () -> Unit,
+    onOpen: (StoreLinks.Link) -> Unit,
+    onCopy: (String) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${app.name} · 单独下载") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "包名：${app.packageName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "自动镜像未收录时，可打开以下官方商店详情页手动下载；" +
+                        "Play 商店会优先调用本机 Play 应用。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                StoreLinks.links(app.packageName).forEach { link ->
+                    OutlinedButton(
+                        onClick = { onOpen(link) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(link.label)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(onClick = { onCopy(app.packageName) }) {
+                        Text("复制包名")
+                    }
+                }
+                if (copiedHint.isNotBlank()) {
+                    Text(
+                        copiedHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    )
 }
 
 private fun statusLabel(status: AppStatus): String = when (status) {

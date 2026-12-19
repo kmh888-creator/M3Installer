@@ -67,9 +67,6 @@ object PixelCatalog {
             "壁纸", "com.google.android.apps.wallpaper", "个性化", 29, 38, true
         ),
         PixelApp(
-            "Pixel 启动器", "com.google.android.apps.nexuslauncher", "个性化", 29, 38, true
-        ),
-        PixelApp(
             "计算器", "com.google.android.calculator", "工具", 29, 38, false
         ),
         PixelApp(
