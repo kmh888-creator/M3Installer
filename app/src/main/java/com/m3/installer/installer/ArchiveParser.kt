@@ -14,6 +14,9 @@ object ArchiveParser {
     fun prepareFromUri(context: Context, uri: Uri, displayName: String): Result<ArchiveInfo> =
         prepare(context, displayName) { context.contentResolver.openInputStream(uri) }
 
+    fun prepareFromFile(context: Context, file: File): Result<ArchiveInfo> =
+        prepare(context, file.name) { file.inputStream() }
+
     private fun prepare(
         context: Context,
         displayName: String,
