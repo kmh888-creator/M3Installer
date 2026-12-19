@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +41,7 @@ import com.m3.installer.download.DownloadSettings
 import com.m3.installer.download.DownloadPrefs
 import com.m3.installer.download.MirrorResolver
 import com.m3.installer.download.MultiThreadDownloader
+import com.m3.installer.download.SavedFile
 import com.m3.installer.download.SearchEngines
 import com.m3.installer.download.SourceMode
 import com.m3.installer.download.StoreLinks
@@ -60,12 +63,20 @@ import java.io.File
 
 private enum class AppStatus { Idle, Resolving, Downloading, Downloaded, Installed, Failed }
 
+private class DownloadOutcome(
+    val archive: ArchiveInfo,
+    val saved: SavedFile?,
+    val note: String
+)
+
 private class AppState(
     var status: AppStatus = AppStatus.Idle,
     var archive: ArchiveInfo? = null,
-    var url: String = ""
+    var url: String = "",
+    var saved: SavedFile? = null
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PixelSuiteScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -171,21 +182,30 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                                 error("下载到的包名是 $actual，与目标 ${app.packageName} 不一致，已阻止安装")
                             }
                         }
-                        val saved = runCatching {
+                        val savedResult = runCatching {
                             DownloadPathStore.publish(
                                 context, tmp, target.fileName, prefs.treeUri
                             )
-                        }.getOrElse { "保存失败：${it.message}" }
+                        }
+                        val saved = savedResult.getOrNull()
                         tmp.delete()
-                        parsed to saved
+                        DownloadOutcome(
+                            archive = parsed,
+                            saved = saved,
+                            note = saved?.displayPath
+                                ?: "保存到下载目录失败：${savedResult.exceptionOrNull()?.message}"
+                        )
                     }
                 }
                 working = false
-                result.onSuccess { (archive, saved) ->
-                    state.archive = archive
+                result.onSuccess { outcome ->
+                    state.archive = outcome.archive
+                    state.saved = outcome.saved
                     state.status = AppStatus.Downloaded
-                    log = "已下载：${app.name}（${archive.format.label}，" +
-                        "${archive.apks.size} 个包）\n保存位置：$saved"
+                    log = "已下载：${app.name}（${outcome.archive.format.label}，" +
+                        "${outcome.archive.apks.size} 个包，来源 ${target.sourceName.ifBlank { "镜像源" }}" +
+                        "${target.versionName?.let { " $it" } ?: ""}）\n" +
+                        "保存位置：${outcome.note}\n安装完成后会自动删除安装包。"
                 }.onFailure {
                     state.status = AppStatus.Failed
                     log = "下载失败：${it.message ?: "未知错误"}"
@@ -224,19 +244,27 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                             error("下载到的包名是 $actual，与目标 ${app.packageName} 不一致，已阻止安装")
                         }
                     }
-                    val saved = runCatching {
+                    val savedResult = runCatching {
                         DownloadPathStore.publish(context, tmp, fileName, prefs.treeUri)
-                    }.getOrElse { "保存失败：${it.message}" }
+                    }
+                    val saved = savedResult.getOrNull()
                     tmp.delete()
-                    parsed to saved
+                    DownloadOutcome(
+                        archive = parsed,
+                        saved = saved,
+                        note = saved?.displayPath
+                            ?: "保存到下载目录失败：${savedResult.exceptionOrNull()?.message}"
+                    )
                 }
             }
             working = false
-            result.onSuccess { (archive, saved) ->
-                state.archive = archive
+            result.onSuccess { outcome ->
+                state.archive = outcome.archive
+                state.saved = outcome.saved
                 state.status = AppStatus.Downloaded
-                log = "已下载：${app.name}（${archive.format.label}，" +
-                    "${archive.apks.size} 个包）\n保存位置：$saved"
+                log = "已下载：${app.name}（${outcome.archive.format.label}，" +
+                    "${outcome.archive.apks.size} 个包）\n" +
+                    "保存位置：${outcome.note}\n安装完成后会自动删除安装包。"
             }.onFailure {
                 state.status = AppStatus.Failed
                 log = "下载失败：${it.message ?: "未知错误"}"
@@ -253,12 +281,17 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                 InstallController.install(context, method, archive)
             }
             working = false
-            result.onSuccess {
+            result.onSuccess { message ->
                 state.status = AppStatus.Installed
-                log = it
+                val cleaned = withContext(Dispatchers.IO) { cleanAfterInstall(context, state, archive) }
+                log = message + if (cleaned) {
+                    "\n安装完成，已删除安装包与临时文件。"
+                } else {
+                    "\n安装完成，但删除安装包失败，可到下载目录手动清理。"
+                }
             }.onFailure {
                 state.status = AppStatus.Failed
-                log = "安装失败：${it.message ?: "未知错误"}"
+                log = "安装失败：${it.message ?: "未知错误"}\n安装包已保留，可重试或手动安装。"
             }
         }
     }
@@ -285,7 +318,7 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                     text = "清单覆盖 Android 10~18 机型预装应用。下载优先走国内可直连的应用宝、豌豆荚，" +
                         "并严格校验包名，避免装成推荐位的其他应用；设置、相机等平台签名应用通常不在公开商店，" +
                         "可通过「单独下载链接」前往 Play 商店或国内商店页面查找，设置类无商店包的组件可直接联网搜索。" +
-                        "右上角齿轮可切换来源、线程与下载路径。",
+                        "安装包会落到右上角设置里选定的下载路径，安装完成后自动删除。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -306,7 +339,10 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("安装方式", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     InstallMethod.entries.forEach { m ->
                         FilterChip(
                             selected = method == m,
@@ -315,7 +351,11 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Android 版本", style = MaterialTheme.typography.titleSmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     FilterChip(
                         selected = selectedApi == null,
                         onClick = { selectedApi = null },
@@ -325,7 +365,7 @@ fun PixelSuiteScreen(modifier: Modifier = Modifier) {
                         FilterChip(
                             selected = selectedApi == api,
                             onClick = { selectedApi = api },
-                            label = { Text("Android $label") }
+                            label = { Text(label) }
                         )
                     }
                 }
@@ -440,6 +480,19 @@ private fun mirrorLabel(id: String): String = when (id) {
     else -> "智能选择（应用宝→豌豆荚）"
 }
 
+/** 安装成功后清理：用户目录里的安装包 + 解析用的临时目录 */
+private fun cleanAfterInstall(
+    context: Context,
+    state: AppState,
+    archive: ArchiveInfo
+): Boolean {
+    val savedDeleted = state.saved?.let { saved ->
+        DownloadPathStore.delete(context, saved).also { ok -> if (ok) state.saved = null }
+    } ?: true
+    runCatching { archive.apks.firstOrNull()?.parentFile?.deleteRecursively() }
+    return savedDeleted
+}
+
 @Composable
 private fun AppRow(
     app: PixelApp,
@@ -539,7 +592,8 @@ private fun AppRow(
                         AppStatus.Downloaded, AppStatus.Installed -> {
                             OutlinedButton(
                                 onClick = if (mirrorMode) onMirrorDownload else onCustomDownload,
-                                enabled = !working
+                                enabled = !working,
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Text("重新下载")
                             }
@@ -547,7 +601,7 @@ private fun AppRow(
                                 onClick = onInstall,
                                 enabled = ready && !working &&
                                     state.status != AppStatus.Installed,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Text(if (state.status == AppStatus.Installed) "已安装" else "安装")
                             }
