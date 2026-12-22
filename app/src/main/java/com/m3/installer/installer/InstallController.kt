@@ -13,7 +13,7 @@ object InstallController {
 
     fun install(context: Context, method: InstallMethod, archive: ArchiveInfo): Result<String> {
         return when (method) {
-            InstallMethod.System -> SessionInstaller.install(context, archive)
+            InstallMethod.System -> SystemInstaller.install(context, archive)
 
             InstallMethod.Shizuku -> runCatching {
                 if (!ShizukuManager.isAlive()) {

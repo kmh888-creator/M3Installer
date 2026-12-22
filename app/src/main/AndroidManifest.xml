@@ -54,6 +54,22 @@
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- 把缓存目录里的 APK 安全授权给系统安装器 / 分享目标 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- PackageInstaller 会话结果回调（含 PENDING_USER_ACTION 拉起系统确认页） -->
+        <receiver
+            android:name=".installer.InstallResultReceiver"
+            android:exported="false" />
+
     </application>
 
 </manifest>
