@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,28 +14,36 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.m3.installer.installer.ArchiveParser
+import com.m3.installer.installer.InstallMethod
+import com.m3.installer.installer.PermissionEvents
 import com.m3.installer.installer.Prereq
 import com.m3.installer.installer.PrereqAction
 import com.m3.installer.installer.PrerequisiteChecker
+import com.m3.installer.installer.RootInstaller
 import com.m3.installer.installer.ShizukuManager
 import com.m3.installer.installer.ShizukuShellInstaller
 import com.m3.installer.model.ArchiveInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,12 +54,16 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
 
     var archive by remember { mutableStateOf<ArchiveInfo?>(null) }
     var log by remember {
-        mutableStateOf("通过 Shizuku 覆盖安装旧版本；选择 APK / XAPK / APKS / APKM / ZIP 开始。")
+        mutableStateOf("通过 Shizuku / Root 强制覆盖安装旧版本；选择 APK / XAPK / APKS / APKM / ZIP 开始。")
     }
     var working by remember { mutableStateOf(false) }
 
+    var method by remember { mutableStateOf(InstallMethod.Shizuku) }
+    var forceReplace by remember { mutableStateOf(false) }
+
     var prereq by remember { mutableStateOf<Prereq>(Prereq.Ok) }
     var prereqChecking by remember { mutableStateOf(true) }
+    var detectMsg by remember { mutableStateOf("") }
     var refreshTick by remember { mutableStateOf(0) }
 
     val settingsLauncher = rememberLauncherForActivityResult(
@@ -61,8 +74,42 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
 
     suspend fun evaluatePrereq() {
         prereqChecking = true
-        prereq = PrerequisiteChecker.shizuku()
+        prereq = when (method) {
+            InstallMethod.Root -> {
+                val ok = withContext(Dispatchers.IO) { PrerequisiteChecker.rootOk() }
+                if (ok) {
+                    Prereq.Ok
+                } else {
+                    Prereq.Missing(
+                        "未获取到 Root 权限，Root 降级不可用。",
+                        PrereqAction.RootProbe
+                    )
+                }
+            }
+
+            else -> PrerequisiteChecker.shizuku()
+        }
+        detectMsg = when (method) {
+            InstallMethod.Root -> if (prereq is Prereq.Ok) "Root 已授权" else "Root 不可用"
+            else -> ShizukuManager.probe().message
+        }
         prereqChecking = false
+    }
+
+    // Shizuku 授权弹窗关闭后自动重检
+    DisposableEffect(Unit) {
+        val unsubscribe = PermissionEvents.subscribe { message ->
+            log = message
+            scope.launch {
+                delay(300)
+                evaluatePrereq()
+            }
+        }
+        onDispose { unsubscribe() }
+    }
+
+    LaunchedEffect(method, refreshTick) {
+        evaluatePrereq()
     }
 
     fun runAction(action: PrereqAction) {
@@ -79,15 +126,15 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
 
             PrereqAction.RequestShizukuPermission -> {
                 ShizukuManager.requestPermission()
-                refreshTick++
+                log = "已发出授权请求，请在弹窗中允许。授予后会自动重新检测。"
+                scope.launch {
+                    delay(600)
+                    evaluatePrereq()
+                }
             }
 
             else -> scope.launch { evaluatePrereq() }
         }
-    }
-
-    LaunchedEffect(refreshTick) {
-        evaluatePrereq()
     }
 
     val picker = rememberLauncherForActivityResult(
@@ -131,12 +178,44 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("降级安装（Shizuku）", style = MaterialTheme.typography.titleMedium)
+                Text("降级安装（强制覆盖）", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "通过 Shizuku 以 shell 权限执行 pm install -d -r（多分包为 install-multiple -d -r），可覆盖安装旧版本。系统应用（如设置）需签名一致；覆盖结果属于用户更新，不会改动系统分区。",
+                    text = "安装参数已拉满：-d 允许降级、-r 保留数据、-t 测试包、-g 授予全部权限；" +
+                        "遇到 targetSdk 拦截会自动追加 bypass 参数。" +
+                        "Root 方式以 uid 0 执行，权限高于 Shizuku shell，可覆盖系统应用（需同签名）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(InstallMethod.Shizuku, InstallMethod.Root).forEach { m ->
+                        FilterChip(
+                            selected = method == m,
+                            onClick = { method = m },
+                            label = { Text(m.label) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("强制替换模式", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "签名冲突或版本不允许时，先卸载用户层再全新安装（数据可能丢失，" +
+                                "系统应用卸载后仍是原厂版本可恢复）。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = forceReplace,
+                        onCheckedChange = { forceReplace = it }
+                    )
+                }
             }
         }
 
@@ -149,10 +228,17 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
                     Text("权限未就绪", style = MaterialTheme.typography.titleMedium)
                     val missing = prereq as? Prereq.Missing
                     Text(
-                        text = missing?.reason ?: "Shizuku 未就绪。",
+                        text = missing?.reason ?: "当前方式权限未就绪。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (detectMsg.isNotBlank()) {
+                        Text(
+                            "检测结果：$detectMsg",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Button(
                         onClick = { missing?.let { runAction(it.action) } },
                         enabled = !prereqChecking,
@@ -162,12 +248,16 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
                             when (missing?.action) {
                                 PrereqAction.OpenShizukuManager -> "打开 Shizuku"
                                 PrereqAction.RequestShizukuPermission -> "请求授权"
+                                PrereqAction.RootProbe -> "获取 Root 权限"
                                 else -> "开启"
                             }
                         )
                     }
                     TextButton(
-                        onClick = { scope.launch { evaluatePrereq() } },
+                        onClick = {
+                            log = "正在重新检测…"
+                            scope.launch { evaluatePrereq() }
+                        },
                         enabled = !prereqChecking
                     ) {
                         Text(if (prereqChecking) "检测中…" else "重新检测")
@@ -221,27 +311,54 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
                 }
             }
 
-            Button(
-                onClick = {
-                    val current = archive ?: run {
-                        log = "请先选择安装包"
-                        return@Button
-                    }
-                    working = true
-                    log = "正在通过 Shizuku 降级安装…"
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            ShizukuShellInstaller.installDowngrade(current)
-                        }
-                        working = false
-                        result.onSuccess { log = it }
-                            .onFailure { log = "降级安装失败：${it.message ?: "未知错误"}" }
-                    }
-                },
-                enabled = !working && archive != null,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(if (working) "处理中…" else "开始降级安装")
+                Button(
+                    onClick = {
+                        val current = archive ?: run {
+                            log = "请先选择安装包"
+                            return@Button
+                        }
+                        working = true
+                        log = "正在通过 ${method.label} 降级安装…" +
+                            if (forceReplace) "（强制替换模式）" else ""
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                when (method) {
+                                    InstallMethod.Root ->
+                                        RootInstaller.install(current, forceReplace)
+                                    else ->
+                                        ShizukuShellInstaller.installDowngrade(
+                                            current,
+                                            forceReplace
+                                        )
+                                }
+                            }
+                            working = false
+                            result.onSuccess { log = it }
+                                .onFailure {
+                                    log = "降级安装失败：${it.message ?: "未知错误"}"
+                                }
+                        }
+                    },
+                    enabled = !working && archive != null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (working) "处理中…" else "开始降级安装")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        log = "正在重新检测…"
+                        scope.launch { evaluatePrereq() }
+                    },
+                    enabled = !prereqChecking,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (prereqChecking) "检测中…" else "重新检测")
+                }
             }
 
             LogCard(log = log)
