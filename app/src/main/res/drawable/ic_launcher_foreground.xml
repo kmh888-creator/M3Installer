@@ -9,8 +9,8 @@
     <group
         android:pivotX="256"
         android:pivotY="262"
-        android:scaleX="0.8"
-        android:scaleY="0.8">
+        android:scaleX="0.70"
+        android:scaleY="0.70">
 
         <!-- 左、右打开的箱盖 -->
         <path
