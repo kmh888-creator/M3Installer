@@ -135,6 +135,7 @@ private fun RegularInstallPane(modifier: Modifier = Modifier) {
     var prereq by remember { mutableStateOf<Prereq>(Prereq.Ok) }
     var prereqChecking by remember { mutableStateOf(true) }
     var refreshTick by remember { mutableStateOf(0) }
+    var detectMsg by remember { mutableStateOf("") }
 
     val settingsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -168,6 +169,11 @@ private fun RegularInstallPane(modifier: Modifier = Modifier) {
             }
 
             InstallMethod.Shizuku -> PrerequisiteChecker.shizuku()
+        }
+        detectMsg = when (method) {
+            InstallMethod.System -> if (prereq is Prereq.Ok) "已允许安装未知应用" else "未允许安装未知应用"
+            InstallMethod.Root -> if (prereq is Prereq.Ok) "Root 已授权" else "Root 不可用"
+            else -> ShizukuManager.probe().message
         }
         prereqChecking = false
     }
@@ -294,6 +300,13 @@ private fun RegularInstallPane(modifier: Modifier = Modifier) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (detectMsg.isNotBlank()) {
+                        Text(
+                            "检测结果：$detectMsg",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Button(
                         onClick = { missing?.let { runAction(it.action) } },
                         enabled = !prereqChecking,
@@ -433,7 +446,7 @@ private fun FileSummary(info: ArchiveInfo) {
 private fun methodHint(method: InstallMethod): String = when (method) {
     InstallMethod.System -> "使用系统包安装器，会弹出系统安装确认页，无需特殊权限。"
     InstallMethod.Shizuku -> "通过 Shizuku 授权安装，需 Shizuku 服务已激活并允许本应用。"
-    InstallMethod.Root -> "通过 Root 执行 pm install-multiple，支持多分包静默安装。"
+    InstallMethod.Root -> "通过 Root 执行 pm install -multiple，支持多分包静默安装。"
 }
 
 private fun queryDisplayName(context: Context, uri: Uri): String? {
