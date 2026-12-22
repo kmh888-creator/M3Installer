@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -98,13 +99,20 @@ fun InstallerScreen() {
                     icon = { Icon(Icons.Filled.Apps, contentDescription = null) },
                     label = { Text("Pixel 套件") }
                 )
+                NavigationBarItem(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
+                    icon = { Icon(Icons.Filled.Transform, contentDescription = null) },
+                    label = { Text("格式转换") }
+                )
             }
         }
     ) { inner ->
         when (tab) {
             0 -> RegularInstallPane(Modifier.padding(inner))
             1 -> DowngradeScreen(Modifier.padding(inner))
-            else -> PixelSuiteScreen(Modifier.padding(inner))
+            2 -> PixelSuiteScreen(Modifier.padding(inner))
+            else -> ConvertScreen(Modifier.padding(inner))
         }
     }
 
