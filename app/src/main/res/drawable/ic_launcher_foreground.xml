@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 打开的条纹纸箱 + 向下箭头，与 PIL 生成的 mipmap 位图同几何（512 视口） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <group
+        android:pivotX="256"
+        android:pivotY="262"
+        android:scaleX="0.8"
+        android:scaleY="0.8">
+
+        <!-- 左、右打开的箱盖 -->
+        <path
+            android:pathData="M150,338 L180,308 L118,290 L92,322 Z"
+            android:fillColor="#FFFFFF"
+            android:strokeColor="#111111"
+            android:strokeWidth="20"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M362,338 L332,308 L394,290 L420,322 Z"
+            android:fillColor="#FFFFFF"
+            android:strokeColor="#111111"
+            android:strokeWidth="20"
+            android:strokeLineJoin="round" />
+
+        <!-- 箱体 -->
+        <path
+            android:pathData="M150,338 L362,338 L340,444 L172,444 Z"
+            android:fillColor="#FFFFFF"
+            android:strokeColor="#111111"
+            android:strokeWidth="20"
+            android:strokeLineJoin="round" />
+
+        <!-- 瓦楞竖条纹 -->
+        <path
+            android:pathData="M196,358 L196,422 M226,358 L226,422 M256,358 L256,422 M286,358 L286,422 M316,358 L316,422"
+            android:strokeColor="#111111"
+            android:strokeWidth="11"
+            android:strokeLineCap="round" />
+
+        <!-- 顶部开口后沿与两侧连接边 -->
+        <path
+            android:pathData="M150,338 L180,308 L332,308 L362,338"
+            android:fillColor="#00000000"
+            android:strokeColor="#111111"
+            android:strokeWidth="20"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+
+        <!-- 向下箭头 -->
+        <path
+            android:pathData="M256,80 L256,228 M162,176 L256,270 L350,176"
+            android:fillColor="#00000000"
+            android:strokeColor="#111111"
+            android:strokeWidth="42"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>
