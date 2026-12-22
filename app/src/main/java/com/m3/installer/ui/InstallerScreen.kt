@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,18 +44,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.m3.installer.installer.ArchiveParser
 import com.m3.installer.installer.IncomingBus
 import com.m3.installer.installer.InstallController
 import com.m3.installer.installer.InstallMethod
 import com.m3.installer.installer.InstallResultReceiver
+import com.m3.installer.installer.PermissionEvents
 import com.m3.installer.installer.Prereq
 import com.m3.installer.installer.PrereqAction
 import com.m3.installer.installer.PrerequisiteChecker
 import com.m3.installer.installer.ShizukuManager
 import com.m3.installer.model.ArchiveInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,6 +131,7 @@ fun InstallerScreen() {
 @Composable
 private fun RegularInstallPane(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     var method by remember { mutableStateOf(InstallMethod.System) }
@@ -199,14 +206,35 @@ private fun RegularInstallPane(modifier: Modifier = Modifier) {
             }
 
             PrereqAction.RequestShizukuPermission -> {
+                detectMsg = "正在请求 Shizuku 授权…"
                 ShizukuManager.requestPermission()
-                refreshTick++
+                // 授权结果由 PermissionEvents / ON_RESUME 自动刷新，不立即用旧状态覆盖提示
             }
         }
     }
 
     LaunchedEffect(method, refreshTick) {
         evaluatePrereq()
+    }
+
+    // 从 Shizuku 授权页 / 系统设置返回时自动重检
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Shizuku 授权回调 / 轮询发现已授权后自动重检
+    DisposableEffect(Unit) {
+        val unsubscribe = PermissionEvents.subscribe {
+            scope.launch {
+                delay(200)
+                refreshTick++
+            }
+        }
+        onDispose { unsubscribe() }
     }
 
     val picker = rememberLauncherForActivityResult(
@@ -446,7 +474,7 @@ private fun FileSummary(info: ArchiveInfo) {
 private fun methodHint(method: InstallMethod): String = when (method) {
     InstallMethod.System -> "使用系统包安装器，会弹出系统安装确认页，无需特殊权限。"
     InstallMethod.Shizuku -> "通过 Shizuku 授权安装，需 Shizuku 服务已激活并允许本应用。"
-    InstallMethod.Root -> "通过 Root 执行 pm install -multiple，支持多分包静默安装。"
+    InstallMethod.Root -> "通过 Root 执行 pm install-multiple，支持多分包静默安装。"
 }
 
 private fun queryDisplayName(context: Context, uri: Uri): String? {
