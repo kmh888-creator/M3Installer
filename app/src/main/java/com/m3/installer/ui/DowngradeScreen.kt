@@ -31,7 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.m3.installer.installer.ArchiveParser
 import com.m3.installer.installer.InstallMethod
 import com.m3.installer.installer.PermissionEvents
@@ -50,6 +53,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun DowngradeScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     var archive by remember { mutableStateOf<ArchiveInfo?>(null) }
@@ -96,12 +100,21 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
         prereqChecking = false
     }
 
-    // Shizuku 授权弹窗关闭后自动重检
+    // 从 Shizuku 授权页 / 管理器返回时自动重检
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Shizuku 授权结果回调 / 轮询发现已授权后自动重检
     DisposableEffect(Unit) {
         val unsubscribe = PermissionEvents.subscribe { message ->
             log = message
             scope.launch {
-                delay(300)
+                delay(200)
                 evaluatePrereq()
             }
         }
@@ -127,10 +140,7 @@ fun DowngradeScreen(modifier: Modifier = Modifier) {
             PrereqAction.RequestShizukuPermission -> {
                 ShizukuManager.requestPermission()
                 log = "已发出授权请求，请在弹窗中允许。授予后会自动重新检测。"
-                scope.launch {
-                    delay(600)
-                    evaluatePrereq()
-                }
+                // 授权结果由 PermissionEvents 轮询回调与 ON_RESUME 自动刷新
             }
 
             else -> scope.launch { evaluatePrereq() }
