@@ -70,9 +70,16 @@ object DownloadPathStore {
         val mime = when {
             displayName.endsWith(".apk", true) ->
                 "application/vnd.android.package-archive"
+
+            displayName.endsWith(".zip", true) ||
+                displayName.endsWith(".xapk", true) ||
+                displayName.endsWith(".apks", true) ||
+                displayName.endsWith(".apkm", true) ->
+                "application/zip"
+
             else -> "application/octet-stream"
         }
-        val target = root.createFile(mime, uniqueName(displayName).substringBeforeLast('.'))
+        val target = root.createFile(mime, uniqueName(displayName))
             ?: error("无法在所选文件夹创建文件")
 
         context.contentResolver.openOutputStream(target.uri)?.use { out ->

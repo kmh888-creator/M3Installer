@@ -19,6 +19,7 @@ object StoreLinks {
         Link("Play 商店网页", "https://play.google.com/store/apps/details?id=$pkg"),
         Link("应用宝", "https://sj.qq.com/appdetail/$pkg"),
         Link("豌豆荚", "https://www.wandoujia.com/apps/$pkg"),
+        Link("豌豆荚历史版本", "https://www.wandoujia.com/apps/$pkg/history"),
         Link("小米应用商店", "https://app.mi.com/details?id=$pkg")
     )
 
@@ -28,10 +29,9 @@ object StoreLinks {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             if (link.market && intent.resolveActivity(context.packageManager) == null) {
-                val id = uri.getQueryParameter("id")
                 val web = Intent(
                     Intent.ACTION_VIEW,
-                    Uri.parse("https://play.google.com/store/apps/details?id=$id")
+                    Uri.parse("https://play.google.com/store/apps/details?id=${uri.getQueryParameter("id")}")
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(web)
             } else {

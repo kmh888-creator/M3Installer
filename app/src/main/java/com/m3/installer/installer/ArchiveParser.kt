@@ -2,6 +2,7 @@ package com.m3.installer.installer
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import com.m3.installer.model.ArchiveFormat
 import com.m3.installer.model.ArchiveInfo
 import org.json.JSONObject
@@ -33,24 +34,30 @@ object ArchiveParser {
         }
 
         if (!format.container) {
-            val (pkg, ver) = readApkMeta(context, source)
+            val meta = readApkMeta(context, source)
             ArchiveInfo(
                 displayName = displayName,
                 format = format,
-                packageName = pkg,
-                versionName = ver,
-                apks = listOf(source)
+                packageName = meta.packageName,
+                versionName = meta.versionName,
+                apks = listOf(source),
+                minSdk = meta.minSdk
             )
         } else {
             val extracted = extractApks(source, workDir)
             require(extracted.isNotEmpty()) { "容器内未找到可安装的 APK" }
             val (pkg, ver) = readContainerMeta(source)
+            val baseApk = extracted.firstOrNull {
+                it.name.equals("base.apk", ignoreCase = true)
+            } ?: extracted.firstOrNull()
+            val apkMeta = baseApk?.let { readApkMeta(context, it) }
             ArchiveInfo(
                 displayName = displayName,
                 format = format,
-                packageName = pkg,
-                versionName = ver,
-                apks = extracted
+                packageName = pkg ?: apkMeta?.packageName,
+                versionName = ver ?: apkMeta?.versionName,
+                apks = extracted,
+                minSdk = apkMeta?.minSdk
             )
         }
     }
@@ -94,12 +101,27 @@ object ArchiveParser {
         }
     }
 
-    private fun readApkMeta(context: Context, apk: File): Pair<String?, String?> {
+    private data class ApkMeta(
+        val packageName: String?,
+        val versionName: String?,
+        val minSdk: Int?
+    )
+
+    private fun readApkMeta(context: Context, apk: File): ApkMeta {
         return try {
             val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
-            info?.let { it.packageName to it.versionName } ?: (null to null)
+            val minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info?.applicationInfo?.minSdkVersion?.takeIf { it > 0 }
+            } else {
+                null
+            }
+            ApkMeta(
+                packageName = info?.packageName,
+                versionName = info?.versionName,
+                minSdk = minSdk
+            )
         } catch (_: Exception) {
-            null to null
+            ApkMeta(null, null, null)
         }
     }
 }

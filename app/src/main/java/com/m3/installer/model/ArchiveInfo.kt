@@ -28,7 +28,8 @@ data class ArchiveInfo(
     val format: ArchiveFormat,
     val packageName: String?,
     val versionName: String?,
-    val apks: List<File>
+    val apks: List<File>,
+    val minSdk: Int? = null
 ) {
     val isMultiApk: Boolean get() = apks.size > 1
     val totalSize: Long get() = apks.sumOf { it.length() }
